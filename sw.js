@@ -1,7 +1,7 @@
 // Minimaler Service Worker: App funktioniert auch ohne Netz (z. B. im Keller-Gym).
 // Netz zuerst, damit Updates sofort ankommen; bei fehlendem Netz aus dem Cache.
-const CACHE = 'kb-timer-v1';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'kb-timer-v2';
+const FILES = ['./', './index.html', './manifest.webmanifest', './kb-icon-192.png', './kb-icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
