@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Kettlebell Timer</title>
+<style>
+  :root {
+    --bg: #000;
+    --fg: #fff;
+    --panel: #121212;
+    --go: #00e676;
+    --pause: #ffc400;
+    --reset: #2b2b2b;
+    --alarm: #e00000;
+    --gap: 16px;
+    --radius: 28px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body {
+    height: 100%; background: var(--bg); color: var(--fg);
+    font-family: system-ui, Roboto, "Segoe UI", sans-serif;
+    overflow: hidden; touch-action: manipulation; overscroll-behavior: none;
+  }
+  .screen {
+    position: fixed; inset: 0;
+    display: grid; gap: var(--gap);
+    padding: max(var(--gap), env(safe-area-inset-top)) max(var(--gap), env(safe-area-inset-right))
+             max(var(--gap), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+  }
+  [hidden] { display: none !important; }
+
+  button {
+    border: 0; border-radius: var(--radius); font: inherit; color: inherit; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: .35em;
+    font-weight: 800; letter-spacing: .04em; min-height: 0; min-width: 0;
+    transition: transform .06s, filter .06s;
+  }
+  button:active { transform: scale(.97); filter: brightness(1.25); }
+  button:disabled { opacity: .35; }
+  button svg { height: 1em; width: 1em; flex: none; fill: currentColor; }
+
+  /* ---------- Hauptbildschirm ---------- */
+  #main { grid-template-rows: 38fr 36fr 24fr; }
+
+  #display {
+    position: relative; overflow: hidden;
+    background: var(--panel); border: 3px solid #3a3a3a;
+    flex-direction: column; gap: .3em;
+  }
+  #time {
+    font-size: min(29vw, 21dvh); font-weight: 700; line-height: 1;
+    font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+  }
+  #hint { font-size: min(5vw, 2.8dvh); font-weight: 600; color: #9e9e9e; letter-spacing: .02em; }
+  #bar {
+    position: absolute; left: 0; bottom: 0; height: 10px; width: 100%;
+    background: var(--go); transform-origin: left; transform: scaleX(1);
+  }
+  body.paused #bar { background: var(--pause); }
+  body.running #display { border-color: var(--go); }
+  body.paused #display { border-color: var(--pause); }
+
+  #startPause { font-size: min(13vw, 9dvh); background: var(--go); color: #000; }
+  #startPause.is-pause { background: var(--pause); }
+  #reset { font-size: min(10vw, 6.5dvh); background: var(--reset); color: #fff; border: 3px solid #555; }
+
+  /* ---------- Nummernfeld ---------- */
+  #keypad { background: var(--bg); grid-template-rows: 20fr repeat(4, 14fr) 15fr; gap: 12px; z-index: 10; }
+  #entry {
+    display: flex; align-items: center; justify-content: center;
+    background: var(--panel); border: 3px solid #3a3a3a; border-radius: var(--radius);
+    font-size: min(22vw, 13dvh); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1;
+  }
+  #entry .dim { color: #555; }
+  .keyrow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; min-height: 0; }
+  .key { background: #262626; border: 2px solid #444; font-size: min(11vw, 6.5dvh); font-weight: 700; }
+  .key.fn { background: #3a3a3a; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 0; }
+  #kpCancel { background: #3a3a3a; font-size: min(6vw, 4.5dvh); }
+  #kpOk { background: var(--go); color: #000; font-size: min(10vw, 6dvh); }
+
+  /* ---------- Alarm ---------- */
+  #alarm { z-index: 20; grid-template-rows: auto 1fr; animation: flash 1.2s steps(1) infinite; }
+  #alarmText { text-align: center; font-size: min(12vw, 7dvh); font-weight: 900; letter-spacing: .06em; padding: .1em 0; }
+  #stop {
+    background: var(--alarm); color: #fff; font-size: min(22vw, 14dvh);
+    flex-direction: column; gap: .15em; border: 6px solid #fff;
+  }
+  #stop small { font-size: .3em; font-weight: 700; letter-spacing: .05em; opacity: .9; }
+  @keyframes flash { 0% { background: #000; } 50% { background: #5a0000; } }
+</style>
+</head>
+<body class="idle">
+
+<!-- Hauptbildschirm -->
+<main id="main" class="screen">
+  <button id="display" aria-label="Zeit einstellen">
+    <div id="time">01:00</div>
+    <div id="hint">Tippen zum Einstellen</div>
+    <div id="bar"></div>
+  </button>
+  <button id="startPause" aria-label="Start"></button>
+  <button id="reset" aria-label="Zurücksetzen">
+    <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7c3.3 0 6 2.7 6 6s-2.7 6-6 6-6-2.7-6-6H4c0 4.4 3.6 8 8 8s8-3.6 8-8-3.6-8-8-8z"/></svg>
+    RESET
+  </button>
+</main>
+
+<!-- Nummernfeld -->
+<section id="keypad" class="screen" hidden>
+  <div id="entry"></div>
+  <div class="keyrow"><button class="key" data-d="1">1</button><button class="key" data-d="2">2</button><button class="key" data-d="3">3</button></div>
+  <div class="keyrow"><button class="key" data-d="4">4</button><button class="key" data-d="5">5</button><button class="key" data-d="6">6</button></div>
+  <div class="keyrow"><button class="key" data-d="7">7</button><button class="key" data-d="8">8</button><button class="key" data-d="9">9</button></div>
+  <div class="keyrow">
+    <button class="key fn" id="kpClear" aria-label="Alles löschen">C</button>
+    <button class="key" data-d="0">0</button>
+    <button class="key fn" id="kpBack" aria-label="Letzte Ziffer löschen">
+      <svg viewBox="0 0 24 24"><path d="M22 3H7c-.7 0-1.2.3-1.6.9L0 12l5.4 8.1c.4.5.9.9 1.6.9h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-3 12.6L17.6 17 14 13.4 10.4 17 9 15.6l3.6-3.6L9 8.4 10.4 7l3.6 3.6L17.6 7 19 8.4 15.4 12l3.6 3.6z"/></svg>
+    </button>
+  </div>
+  <div class="actions">
+    <button id="kpCancel">ABBRECHEN</button>
+    <button id="kpOk">
+      <svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>
+      OK
+    </button>
+  </div>
+</section>
+
+<!-- Alarm -->
+<section id="alarm" class="screen" hidden>
+  <div id="alarmText">ZEIT UM!</div>
+  <button id="stop" aria-label="Alarm stoppen">
+    <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>
+    STOPP
+    <small>Antippen zum Beenden</small>
+  </button>
+</section>
+
+<script>
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'kbTimer.seconds';
+  const MAX_SECONDS = 99 * 60 + 59;
+
+  const $ = id => document.getElementById(id);
+  const el = {
+    body: document.body, display: $('display'), time: $('time'), hint: $('hint'), bar: $('bar'),
+    startPause: $('startPause'), reset: $('reset'),
+    keypad: $('keypad'), entry: $('entry'), kpOk: $('kpOk'),
+    alarm: $('alarm'), stop: $('stop'),
+  };
+
+  const ICON_PLAY  = '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>';
+  const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>';
+
+  // ---------- Zustand ----------
+  let setSeconds = loadSeconds();   // zuletzt eingestellte Zeit
+  let state = 'idle';               // idle | running | paused | alarm
+  let remainingMs = setSeconds * 1000;
+  let endAt = 0;                    // Systemzeit (ms), zu der der Countdown endet
+  let tickTimer = null;
+
+  function loadSeconds() {
+    let v = NaN;
+    try { v = parseInt(localStorage.getItem(STORAGE_KEY), 10); } catch (e) {}
+    return Number.isFinite(v) && v > 0 && v <= MAX_SECONDS ? v : 60;
+  }
+  function saveSeconds(s) {
+    try { localStorage.setItem(STORAGE_KEY, String(s)); } catch (e) {}
+  }
+
+  const pad = n => String(n).padStart(2, '0');
+  const fmt = s => pad(Math.floor(s / 60)) + ':' + pad(s % 60);
+
+  // ---------- Anzeige ----------
+  function currentRemainingMs() {
+    return state === 'running' ? Math.max(0, endAt - Date.now()) : remainingMs;
+  }
+
+  function render() {
+    const ms = currentRemainingMs();
+    el.time.textContent = fmt(Math.ceil(ms / 1000));
+    const frac = setSeconds > 0 ? Math.min(1, ms / (setSeconds * 1000)) : 0;
+    el.bar.style.transform = 'scaleX(' + frac + ')';
+  }
+
+  function updateUI() {
+    el.body.className = state;
+    const running = state === 'running';
+    el.startPause.classList.toggle('is-pause', running);
+    el.startPause.innerHTML = running ? ICON_PAUSE + 'PAUSE'
+                            : (state === 'paused' ? ICON_PLAY + 'WEITER' : ICON_PLAY + 'START');
+    el.startPause.setAttribute('aria-label', running ? 'Pause' : 'Start');
+    el.reset.disabled = state === 'idle';
+    el.hint.textContent = running ? '' : 'Tippen zum Einstellen';
+    el.hint.style.visibility = running ? 'hidden' : 'visible';
+    el.alarm.hidden = state !== 'alarm';
+    render();
+  }
+
+  // ---------- Steuerung ----------
+  function start() {
+    unlockAudio();
+    if (remainingMs <= 0) remainingMs = setSeconds * 1000;
+    endAt = Date.now() + remainingMs;
+    state = 'running';
+    clearInterval(tickTimer);
+    tickTimer = setInterval(tick, 100);
+    wakeLockOn();
+    updateUI();
+  }
+
+  function pause() {
+    remainingMs = Math.max(0, endAt - Date.now());
+    state = 'paused';
+    clearInterval(tickTimer);
+    wakeLockOff();
+    updateUI();
+  }
+
+  function reset() {
+    clearInterval(tickTimer);
+    stopAlarmSound();
+    remainingMs = setSeconds * 1000;
+    state = 'idle';
+    wakeLockOff();
+    updateUI();
+  }
+
+  function tick() {
+    if (state !== 'running') return;
+    if (endAt - Date.now() <= 0) {
+      clearInterval(tickTimer);
+      remainingMs = 0;
+      startAlarm();
+      return;
+    }
+    render();
+  }
+
+  // ---------- Alarm (Web Audio + Vibration) ----------
+  let audioCtx = null;
+  let alarmTimer = null;
+  const ALARM_CYCLE_MS = 1200;
+
+  function unlockAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      // stummer Mini-Ton, damit der Kontext sicher freigeschaltet ist
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      g.gain.value = 0.0001; o.connect(g).connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + 0.02);
+    } catch (e) {}
+  }
+
+  function beep(t, freq, dur) {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.6, t + 0.01);
+    g.gain.setValueAtTime(0.6, t + dur - 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  // Ein Zyklus: 4 schnelle Pieptöne wie ein Wecker, dann kurze Pause
+  function alarmCycle() {
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const t0 = audioCtx.currentTime + 0.05;
+      for (let i = 0; i < 4; i++) beep(t0 + i * 0.18, 2000, 0.1);
+    }
+    if (navigator.vibrate) navigator.vibrate([150, 60, 150, 60, 150, 60, 150]);
+  }
+
+  function startAlarm() {
+    state = 'alarm';
+    wakeLockOn();
+    updateUI();
+    alarmCycle();
+    clearInterval(alarmTimer);
+    alarmTimer = setInterval(alarmCycle, ALARM_CYCLE_MS);
+  }
+
+  function stopAlarmSound() {
+    clearInterval(alarmTimer);
+    alarmTimer = null;
+    if (navigator.vibrate) navigator.vibrate(0);
+  }
+
+  // ---------- Screen Wake Lock ----------
+  let wakeLock = null;
+  let wantWake = false;
+
+  async function wakeLockOn() {
+    wantWake = true;
+    if (!('wakeLock' in navigator) || wakeLock) return;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!wantWake) { lock.release(); return; }
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } catch (e) { /* z. B. Akkusparmodus oder kein HTTPS */ }
+  }
+
+  function wakeLockOff() {
+    wantWake = false;
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (state === 'running') tick();          // falls die Zeit im Hintergrund abgelaufen ist
+    if (state === 'running' || state === 'alarm') wakeLockOn();  // Wake Lock geht beim Verlassen verloren
+  });
+
+  // ---------- Nummernfeld ----------
+  let digits = '';
+
+  function entrySeconds() {
+    const d = digits.padStart(4, '0');
+    return Math.min(MAX_SECONDS, parseInt(d.slice(0, 2), 10) * 60 + parseInt(d.slice(2), 10));
+  }
+
+  function renderEntry() {
+    const d = digits.padStart(4, '0');
+    const typedFrom = 4 - digits.length;   // Ziffern ab hier sind eingetippt
+    let html = '';
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) html += '<span class="' + (digits.length > 2 ? '' : 'dim') + '">:</span>';
+      html += '<span class="' + (i >= typedFrom ? '' : 'dim') + '">' + d[i] + '</span>';
+    }
+    el.entry.innerHTML = html;
+    el.kpOk.disabled = entrySeconds() <= 0;
+  }
+
+  function openKeypad() {
+    if (state === 'running' || state === 'alarm') return;
+    digits = '';
+    renderEntry();
+    el.keypad.hidden = false;
+    history.pushState({ keypad: true }, '');
+  }
+
+  function closeKeypad(fromPopState) {
+    if (el.keypad.hidden) return;
+    el.keypad.hidden = true;
+    if (!fromPopState && history.state && history.state.keypad) history.back();
+  }
+
+  el.keypad.addEventListener('click', e => {
+    const key = e.target.closest('button');
+    if (!key) return;
+    if (key.dataset.d !== undefined) {
+      if (digits.length < 4 && !(digits === '' && key.dataset.d === '0')) digits += key.dataset.d;
+    } else if (key.id === 'kpBack') {
+      digits = digits.slice(0, -1);
+    } else if (key.id === 'kpClear') {
+      digits = '';
+    } else if (key.id === 'kpCancel') {
+      closeKeypad(false); return;
+    } else if (key.id === 'kpOk') {
+      const s = entrySeconds();
+      if (s > 0) {
+        setSeconds = s;
+        saveSeconds(s);
+        closeKeypad(false);
+        reset();
+      }
+      return;
+    }
+    renderEntry();
+  });
+
+  window.addEventListener('popstate', () => closeKeypad(true));
+
+  // ---------- Ereignisse ----------
+  el.display.addEventListener('click', openKeypad);
+  el.startPause.addEventListener('click', () => (state === 'running' ? pause() : start()));
+  el.reset.addEventListener('click', reset);
+  el.stop.addEventListener('click', reset);
+
+  updateUI();
+
+  // Offline-Fähigkeit (nur über HTTPS bzw. localhost)
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
